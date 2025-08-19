@@ -27,13 +27,13 @@ build-edge-dynamic:
 # 构建 agent (静态编译，避免GLIBC依赖)
 build-agent:
     @echo "🔨 构建 agent (静态编译)..."
-    CGO_ENABLED=0 GOOS=linux go build -a -ldflags '-extldflags "-static"' -o bin/agent tools/agent/main.go
+    CGO_ENABLED=0 go build -a -ldflags '-extldflags "-static"' -o bin/agent tools/agent/main.go
     @echo "✅ agent 构建完成: bin/agent (静态编译)"
 
 # 构建 edge (静态编译，避免GLIBC依赖)
 build-edge:
     @echo "🔨 构建 edge (静态编译)..."
-    CGO_ENABLED=0 GOOS=linux go build -a -ldflags '-extldflags "-static"' -o bin/edge tools/edge/main.go
+    CGO_ENABLED=0 go build -a -ldflags '-extldflags "-static"' -o bin/edge tools/edge/main.go
     @echo "✅ edge 构建完成: bin/edge (静态编译)"
 
 # 交叉编译 - 构建 Linux 版本
@@ -68,20 +68,23 @@ build-edge-windows:
     GOOS=windows GOARCH=amd64 go build -o bin/edge.exe tools/edge/main.go
     @echo "✅ edge.exe 构建完成: bin/edge.exe"
 
-# 运行 edge 服务器 (TCP-over-TCP模式)
+# 运行 edge 服务器 (TCP-over-TCP模式，支持多agent)
 run-edge:
-    @echo "🚀 启动 edge 服务器 (TCP-over-TCP模式)..."
+    @echo "🚀 启动 edge 服务器 (TCP-over-TCP模式，支持多agent)..."
     @echo "📍 公共端口: :1080 (SOCKS5)"
     @echo "📍 隧道端口: :7000 (agent连接)"
     @echo "🔑 Token: changeme"
+    @echo "⚖️  负载均衡: round-robin"
     @echo "🔧 模式: TCP-over-TCP (每个连接独立TCP通道)"
     go run tools/edge/main.go
 
-# 运行 agent (TCP-over-TCP模式)
+# 运行 agent (TCP-over-TCP模式，支持多agent)
 run-agent:
-    @echo "🚀 启动 agent (TCP-over-TCP模式)..."
+    @echo "🚀 启动 agent (TCP-over-TCP模式，支持多agent)..."
     @echo "📍 连接到: 127.0.0.1:7000"
     @echo "🔑 Token: changeme"
+    @echo "🆔 Agent ID: 自动生成"
+    @echo "🌍 Region: default"
     @echo "🔧 模式: TCP-over-TCP (每个连接独立TCP通道)"
     go run tools/agent/main.go
 
@@ -135,6 +138,48 @@ run-agent-simple:
     @echo "🔑 Token: changeme"
     @echo "⏱️  简化配置: connect-timeout=5s, max-retries=3"
     go run tools/agent/main.go -connect-timeout=5s -max-retries=3
+
+# 多agent测试场景 - 运行多个agent实例
+run-multi-agents:
+    @echo "🚀 启动多个agent实例进行测试..."
+    @echo "📍 将启动3个agent实例连接到同一个edge"
+    @echo "🆔 Agent IDs: test-agent-1, test-agent-2, test-agent-3"
+    @echo "🌍 Regions: us-east, us-west, eu-west"
+    go run tools/agent/main.go -agent-id=test-agent-1 -region=us-east &
+    sleep 2
+    go run tools/agent/main.go -agent-id=test-agent-2 -region=us-west &
+    sleep 2
+    go run tools/agent/main.go -agent-id=test-agent-3 -region=eu-west &
+    @echo "✅ 3个agent实例已启动，按Ctrl+C停止所有实例"
+    wait
+
+# 运行edge服务器 - 最少连接数负载均衡
+run-edge-lc:
+    @echo "🚀 启动 edge 服务器 (最少连接数负载均衡)..."
+    @echo "📍 公共端口: :1080 (SOCKS5)"
+    @echo "📍 隧道端口: :7000 (agent连接)"
+    @echo "🔑 Token: changeme"
+    @echo "⚖️  负载均衡: least-connections"
+    go run tools/edge/main.go -lb-strategy=least-connections
+
+# 运行edge服务器 - 随机负载均衡
+run-edge-random:
+    @echo "🚀 启动 edge 服务器 (随机负载均衡)..."
+    @echo "📍 公共端口: :1080 (SOCKS5)"
+    @echo "📍 隧道端口: :7000 (agent连接)"
+    @echo "🔑 Token: changeme"
+    @echo "⚖️  负载均衡: random"
+    go run tools/edge/main.go -lb-strategy=random
+
+# 运行特定区域的agent
+run-agent-region:
+    @echo "🚀 启动指定区域的agent..."
+    @echo "📍 连接到: 127.0.0.1:7000"
+    @echo "🔑 Token: changeme"
+    @echo "🆔 Agent ID: 请通过环境变量AGENT_ID指定"
+    @echo "🌍 Region: 请通过环境变量AGENT_REGION指定"
+    @echo "💡 示例: AGENT_ID=my-agent-1 AGENT_REGION=asia-east just run-agent-region"
+    go run tools/agent/main.go
 
 # 清理构建文件
 clean:
@@ -255,14 +300,20 @@ help:
     @echo "  build-windows  - 构建 Windows 版本"
     @echo ""
     @echo "🚀 开发模式:"
-    @echo "  run-edge       - 运行 edge 服务器 (默认配置)"
-    @echo "  run-agent      - 运行 agent (默认配置)"
-    @echo "  run-edge-prod  - 运行 edge 服务器 (生产优化配置)"
-    @echo "  run-agent-prod - 运行 agent (生产优化配置)"
+    @echo "  run-edge         - 运行 edge 服务器 (默认配置，支持多agent)"
+    @echo "  run-agent        - 运行 agent (默认配置)"
+    @echo "  run-edge-prod    - 运行 edge 服务器 (生产优化配置)"
+    @echo "  run-agent-prod   - 运行 agent (生产优化配置)"
     @echo "  run-edge-robust  - 运行 edge 服务器 (高容错配置)"
     @echo "  run-agent-robust - 运行 agent (高容错配置)"
     @echo "  run-edge-simple  - 运行 edge 服务器 (简化配置)"
     @echo "  run-agent-simple - 运行 agent (简化配置)"
+    @echo ""
+    @echo "⚖️  多agent和负载均衡:"
+    @echo "  run-multi-agents - 启动3个agent实例进行测试"
+    @echo "  run-edge-lc      - edge服务器 (最少连接数负载均衡)"
+    @echo "  run-edge-random  - edge服务器 (随机负载均衡)"
+    @echo "  run-agent-region - 运行指定区域的agent"
     @echo ""
     @echo "🛠️  工具:"
     @echo "  clean          - 清理构建文件"

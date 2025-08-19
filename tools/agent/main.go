@@ -22,15 +22,30 @@ func main() {
 		token          string
 		connectTimeout time.Duration
 		maxRetries     int
+		agentId        string
+		region         string
 	)
 
 	flag.StringVar(&edgeAddr, "edge", env("AGENT_EDGE", "127.0.0.1:7000"), "edge 的隧道地址")
 	flag.StringVar(&token, "token", env("AGENT_TOKEN", "changeme"), "认证 token，需与 EDGE_TOKEN 一致")
 	flag.DurationVar(&connectTimeout, "connect-timeout", 10*time.Second, "连接超时时间")
 	flag.IntVar(&maxRetries, "max-retries", 5, "最大重试次数")
+	flag.StringVar(&agentId, "agent-id", env("AGENT_ID", ""), "agent唯一标识符，为空时自动生成")
+	flag.StringVar(&region, "region", env("AGENT_REGION", "default"), "agent所在区域标识")
 	flag.Parse()
 
-	log.Printf("[agent] starting TCP-over-TCP mode")
+	// 如果没有指定agent ID，自动生成一个
+	if agentId == "" {
+		hostname, _ := os.Hostname()
+		if hostname == "" {
+			hostname = "unknown"
+		}
+		agentId = fmt.Sprintf("%s_%d", hostname, time.Now().Unix())
+	}
+
+	log.Printf("[agent] starting TCP-over-TCP mode with multi-agent support")
+	log.Printf("[agent] agent ID: %s", agentId)
+	log.Printf("[agent] region: %s", region)
 	log.Printf("[agent] edge address: %s", edgeAddr)
 	log.Printf("[agent] connect timeout: %v", connectTimeout)
 
@@ -57,7 +72,7 @@ func main() {
 			log.Printf("[agent] shutting down")
 			return
 		default:
-			err := runAgent(ctx, edgeAddr, token, connectTimeout)
+			err := runAgent(ctx, edgeAddr, token, connectTimeout, agentId, region)
 			if err != nil {
 				retryCount++
 				if retryCount > maxRetries {
@@ -84,7 +99,7 @@ func main() {
 	}
 }
 
-func runAgent(ctx context.Context, edgeAddr, token string, connectTimeout time.Duration) error {
+func runAgent(ctx context.Context, edgeAddr, token string, connectTimeout time.Duration, agentId, region string) error {
 	log.Printf("[agent] connecting to edge %s", edgeAddr)
 
 	// 连接到edge的控制端口
@@ -98,21 +113,21 @@ func runAgent(ctx context.Context, edgeAddr, token string, connectTimeout time.D
 	}
 	defer controlConn.Close()
 
-	// 发送认证token
-	err = sendAuth(controlConn, token)
+	// 发送认证token、agent ID和区域信息
+	err = sendAuth(controlConn, token, agentId, region)
 	if err != nil {
 		return fmt.Errorf("authentication failed: %w", err)
 	}
 
-	log.Printf("[agent] authenticated successfully")
+	log.Printf("[agent] authenticated successfully as %s in region %s", agentId, region)
 
 	// 监听来自edge的连接请求
 	return handleControlConnection(ctx, controlConn, edgeAddr, token, connectTimeout)
 }
 
-func sendAuth(conn net.Conn, token string) error {
-	// 发送认证消息: AUTH <token>\n
-	authMsg := fmt.Sprintf("AUTH %s\n", token)
+func sendAuth(conn net.Conn, token, agentId, region string) error {
+	// 发送认证消息: AUTH <token> <agent_id> <region>\n
+	authMsg := fmt.Sprintf("AUTH %s %s %s\n", token, agentId, region)
 	_, err := conn.Write([]byte(authMsg))
 	if err != nil {
 		return err
